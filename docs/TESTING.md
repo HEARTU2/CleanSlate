@@ -115,7 +115,7 @@ and remember the ways out: hold ⌘W, press ⌘⌥Esc, press the power button, o
 | 23 | iMac, Mac mini, Mac Studio or Mac Pro | Not tested |
 | 24 | Physical external displays, also mirrored | Not tested |
 | 25 | macOS 13, 14, 26 and 27 | Not tested |
-| 26 | The Xcode project in Xcode, and the CI workflow | Not tested. Built with the Command Line Tools |
+| 26 | The Xcode project in Xcode, and the CI workflow | CI passed: tests, build and packaging with `xcodebuild`. Not opened in the Xcode app |
 | 27 | On macOS 26 or later: the Dock icon in each style, and the setup window following a change while it is open | Not tested |
 | 28 | First open of a downloaded copy, with **Open Anyway** | Not tested |
 
