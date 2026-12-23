@@ -1,0 +1,14 @@
+/build/
+/dist/
+.DS_Store
+xcuserdata/
+*.xcresult
+
+# Signing material never belongs here.
+*.p8
+*.p12
+*.cer
+*.mobileprovision
+
+# Notes for the owner of this Mac, with local paths.
+/HANDOFF.md

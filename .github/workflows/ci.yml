@@ -1,0 +1,108 @@
+name: CI
+
+# Tests, builds and packages CleanSlate. Publishes nothing and needs no secrets.
+#
+# To sign and notarize as well, add the five secrets listed in docs/RELEASING.md, then start this
+# workflow by hand with "Sign and notarize" turned on.
+on:
+  pull_request:
+  push:
+    branches: [main]
+    tags: ['v*']
+  workflow_dispatch:
+    inputs:
+      sign:
+        description: Sign and notarize
+        type: boolean
+        default: false
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  build:
+    runs-on: macos-15
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+        with:
+          persist-credentials: false
+
+      - name: Show the toolchain
+        run: xcodebuild -version
+
+      - name: Test
+        run: ./scripts/test.sh
+
+      # Builds a universal Release app, then a disk image and ZIP, and checks what is inside them.
+      # A runner has no logged-in Finder, so the disk image has no window layout.
+      - name: Build and package
+        run: ./scripts/package.sh --no-layout
+
+      - name: Check both architectures
+        run: lipo build/CleanSlate.app/Contents/MacOS/CleanSlate -verify_arch arm64 x86_64
+
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: CleanSlate-unsigned
+          path: dist/
+          if-no-files-found: error
+
+  signed:
+    if: github.event_name == 'workflow_dispatch' && inputs.sign
+    needs: build
+    runs-on: macos-15
+    timeout-minutes: 60
+    env:
+      KEYCHAIN: ${{ github.workspace }}/../signing.keychain-db
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+        with:
+          persist-credentials: false
+
+      - name: Import the certificate into a temporary keychain
+        env:
+          CERTIFICATE: ${{ secrets.DEVELOPER_ID_P12_BASE64 }}
+          CERTIFICATE_PASSWORD: ${{ secrets.DEVELOPER_ID_P12_PASSWORD }}
+          APPLE_ID: ${{ secrets.NOTARY_APPLE_ID }}
+          TEAM_ID: ${{ secrets.NOTARY_TEAM_ID }}
+          APP_PASSWORD: ${{ secrets.NOTARY_APP_PASSWORD }}
+        run: |
+          set -euo pipefail
+          for name in CERTIFICATE CERTIFICATE_PASSWORD APPLE_ID TEAM_ID APP_PASSWORD; do
+            [[ -n "${!name}" ]] || { echo "::error::A signing secret is missing. See docs/RELEASING.md."; exit 1; }
+          done
+          keychain_password="$(uuidgen)"
+          certificate="$RUNNER_TEMP/certificate.p12"
+          printf '%s' "$CERTIFICATE" | base64 --decode > "$certificate"
+          security create-keychain -p "$keychain_password" "$KEYCHAIN"
+          security set-keychain-settings -lut 3600 "$KEYCHAIN"
+          security unlock-keychain -p "$keychain_password" "$KEYCHAIN"
+          security import "$certificate" -k "$KEYCHAIN" -P "$CERTIFICATE_PASSWORD" -T /usr/bin/codesign
+          rm -f "$certificate"
+          security set-key-partition-list -S apple-tool:,apple: -s -k "$keychain_password" "$KEYCHAIN" >/dev/null
+          security list-keychains -d user -s "$KEYCHAIN" login.keychain-db
+          security default-keychain -d user -s "$KEYCHAIN"
+          xcrun notarytool store-credentials cleanslate \
+            --apple-id "$APPLE_ID" --team-id "$TEAM_ID" --password "$APP_PASSWORD"
+
+      - name: Build, sign, notarize and package
+        run: |
+          set -euo pipefail
+          identity="$(security find-identity -v -p codesigning "$KEYCHAIN" | sed -n 's/.*"\(Developer ID Application: .*\)"/\1/p' | head -1)"
+          [[ -n "$identity" ]] || { echo "::error::No Developer ID Application certificate was found."; exit 1; }
+          SIGN_IDENTITY="$identity" NOTARY_PROFILE=cleanslate ./scripts/package.sh --no-layout
+
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: CleanSlate-notarized
+          path: dist/
+          if-no-files-found: error
+
+      - name: Delete the temporary keychain
+        if: always()
+        run: security delete-keychain "$KEYCHAIN" || true

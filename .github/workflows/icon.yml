@@ -1,0 +1,36 @@
+name: Icon
+
+# Compiles the macOS 26 icon and pictures it in every icon style, for people without Xcode 26.0.
+# Start it by hand after changing design/AppIcon.icon, then copy Assets.car from the result into
+# CleanSlate/Resources. It changes and publishes nothing.
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  icon:
+    runs-on: macos-26
+    timeout-minutes: 20
+    env:
+      # Later versions add a flat copy of the icon. See scripts/make-icon.sh.
+      DEVELOPER_DIR: /Applications/Xcode_26.0.1.app/Contents/Developer
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+        with:
+          persist-credentials: false
+      - run: ./scripts/make-icon.sh --require-modern
+      - run: ./scripts/build.sh
+      - name: Picture every style
+        run: |
+          mkdir -p icon
+          cp CleanSlate/Resources/Assets.car icon/
+          for style in RegularLight RegularDark ClearLight ClearDark TintedLight TintedDark; do
+            swift scripts/render-icon.swift build/CleanSlate.app "icon/$style.png" -AppleIconAppearanceTheme "$style"
+          done
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: icon
+          path: icon/
+          if-no-files-found: error
